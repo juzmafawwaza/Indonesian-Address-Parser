@@ -205,6 +205,17 @@ def admin_core_key(value) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def phrase_set_from_norm_text(text: str) -> set[str]:
+    words = text.split()
+    phrases = set()
+    for start in range(len(words)):
+        parts = []
+        for word in words[start:]:
+            parts.append(word)
+            phrases.add(" ".join(parts))
+    return phrases
+
+
 def normalize_address(raw) -> str:
     text = "" if pd.isna(raw) else str(raw)
     text = unicodedata.normalize("NFKC", text)
@@ -486,6 +497,19 @@ class PostcodeResolver:
         self.sheet_name = sheet_name
         self.df = self._load_master()
         self.by_postcode = {k: g.reset_index(drop=True) for k, g in self.df.groupby("kodepos")}
+        self.text_match_values = {
+            col: sorted(
+                [
+                    value
+                    for value in self.df[col].dropna().unique().tolist()
+                    if self._is_matchable_admin_name(value)
+                ],
+                key=len,
+                reverse=True,
+            )
+            for col in ["provinsi_norm", "kota_kab_core_norm", "kecamatan_norm", "kelurahan_norm"]
+        }
+        self.text_match_value_sets = {col: set(values) for col, values in self.text_match_values.items()}
 
     def _load_master(self) -> pd.DataFrame:
         suffix = self.master_path.suffix.lower()
@@ -542,24 +566,37 @@ class PostcodeResolver:
     def _exact_name_in_text(name: str, text: str) -> bool:
         name = norm_key(name)
         text = norm_key(text)
+        return PostcodeResolver._normalized_name_in_text(name, text)
+
+    @staticmethod
+    def _is_matchable_admin_name(name: str) -> bool:
         if not name or name in ADMIN_TEXT_BLACKLIST:
             return False
         if " " not in name and len(name) < 5:
+            return False
+        return True
+
+    @staticmethod
+    def _normalized_name_in_text(name: str, text: str) -> bool:
+        if not PostcodeResolver._is_matchable_admin_name(name):
             return False
         return bool(name and re.search(rf"\b{re.escape(name)}\b", text))
 
     def _text_filter_candidates(self, area_text: str) -> tuple[pd.DataFrame, str]:
         area_norm = norm_key(area_text)
+        if not area_norm:
+            return pd.DataFrame(), "no_text_match"
+        area_phrases = phrase_set_from_norm_text(area_norm)
         candidates = self.df
         matched_levels = []
 
         for col in ["provinsi_norm", "kota_kab_core_norm", "kecamatan_norm", "kelurahan_norm"]:
-            values = sorted(
-                [value for value in candidates[col].dropna().unique().tolist() if value],
-                key=len,
-                reverse=True,
-            )
-            matched = [value for value in values if self._exact_name_in_text(value, area_norm)]
+            available_values = {
+                value
+                for value in candidates[col].dropna().unique().tolist()
+                if value in self.text_match_value_sets[col]
+            }
+            matched = sorted(available_values & area_phrases, key=len, reverse=True)
             if matched:
                 candidates = candidates[candidates[col].isin(matched)]
                 matched_levels.append(col.replace("_norm", ""))
@@ -891,14 +928,14 @@ class StreetIndexResolver:
         if exact is not None and not exact.empty:
             return exact.copy(), "exact"
 
-        prefix_matches = self.df[
-            self.df["lookup_norm"].apply(lambda value: bool(value and term.startswith(value + " ")))
-        ]
-        if prefix_matches.empty:
-            return pd.DataFrame(), "no_match"
+        parts = term.split()
+        for length in range(len(parts) - 1, 0, -1):
+            prefix = " ".join(parts[:length])
+            prefix_matches = self.by_lookup.get(prefix)
+            if prefix_matches is not None and not prefix_matches.empty:
+                return prefix_matches.copy(), "prefix"
 
-        max_len = prefix_matches["lookup_norm"].str.len().max()
-        return prefix_matches[prefix_matches["lookup_norm"].str.len().eq(max_len)].copy(), "prefix"
+        return pd.DataFrame(), "no_match"
 
     def _filter_by_context(self, candidates: pd.DataFrame, context: dict) -> pd.DataFrame:
         filtered = candidates.copy()
@@ -924,20 +961,22 @@ class StreetIndexResolver:
         filtered = candidates.copy()
         address_key = norm_key(address_norm)
         address_core = admin_core_key(address_norm)
+        address_phrases = phrase_set_from_norm_text(address_key)
+        address_core_phrases = phrase_set_from_norm_text(address_core)
         matched_any = False
 
         for norm_col, text_key in [
-            ("provinsi_norm", address_key),
-            ("kota_kab_core_norm", address_core),
-            ("kecamatan_norm", address_key),
-            ("kelurahan_norm", address_key),
+            ("provinsi_norm", address_phrases),
+            ("kota_kab_core_norm", address_core_phrases),
+            ("kecamatan_norm", address_phrases),
+            ("kelurahan_norm", address_phrases),
         ]:
             values = sorted(
                 {value for value in filtered[norm_col].dropna().tolist() if value},
                 key=len,
                 reverse=True,
             )
-            matched_values = [value for value in values if re.search(rf"\b{re.escape(value)}\b", text_key)]
+            matched_values = [value for value in values if value in text_key]
             if matched_values:
                 filtered = filtered[filtered[norm_col].isin(matched_values)]
                 matched_any = True
@@ -1003,6 +1042,7 @@ class StreetIndexResolver:
 
         scored = []
         address_core = admin_core_key(address_norm)
+        address_core_phrases = phrase_set_from_norm_text(address_core)
         for _, row in filtered.iterrows():
             score = 0
             text_evidence = 0
@@ -1013,7 +1053,7 @@ class StreetIndexResolver:
                 ("provinsi_norm", 10),
             ]:
                 value = row[field]
-                if value and re.search(rf"\b{re.escape(value)}\b", address_core):
+                if value and value in address_core_phrases:
                     score += weight
                     text_evidence += weight
 

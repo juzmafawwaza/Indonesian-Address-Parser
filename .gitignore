@@ -13,12 +13,17 @@ Golden Data Postcode*.xlsx
 address_ner_output.csv
 parsed_address_output.csv
 sample_address_output.csv
+adhoc_address_parsed*.csv
+employer_profile*.csv
+employer_ownership_profile*.csv
+employer_gold_v4*.csv
 osm_street_golden_index*.csv
 osm_bbox_targets_generated*.csv
 osm_bbox_targets_generated_log.csv
 golden_jalan_candidates_from_osm.csv
 golden_location_candidates_from_osm.csv
 overnight_golden_pipeline.log
+*.log
 
 # Keep curated examples
 !examples/*.csv

@@ -108,6 +108,99 @@ python address_ner_pipeline.py `
 
 The full Golden data and large generated OSM files are intentionally not bundled in this repo.
 
+## Adhoc Employer Workflow
+
+The repository also includes helper scripts for the larger employer-gold workflow used during the latest iteration.
+These scripts expect the full workbooks/CSVs to live locally beside the scripts. Large source and output files are not committed.
+
+### 1. Enrich AHU Address City/Province
+
+If the Adhoc workbook has AHU-based rows whose `Alamat Lengkap` was previously cut before city/province, enrich the existing address using `Company Name 1 June 2026.xlsx`:
+
+```powershell
+python append_ahu_city_province_to_adhoc.py --overwrite
+```
+
+Default input/output:
+
+```text
+Adhoc_Master_Mapping_v2_append_unmatched_master_FULL.xlsx
+-> Adhoc_Master_Mapping_v2_append_unmatched_master_FULL_with_ahu_city_province.xlsx
+```
+
+The script only updates targeted `Pair Category` rows and keeps the original source workbook untouched.
+
+### 2. Parse Full Adhoc Addresses
+
+Parse the enriched Adhoc workbook into address component columns:
+
+```powershell
+python -u parse_adhoc_addresses_to_csv.py --overwrite
+```
+
+Default output:
+
+```text
+adhoc_address_parsed_output.csv
+```
+
+To resume after an interrupted run:
+
+```powershell
+python -u parse_adhoc_addresses_to_csv.py --resume
+```
+
+Progress is written to:
+
+```text
+parse_adhoc_addresses_to_csv.log
+```
+
+### 3. Build Employer Profile Outputs
+
+Build the wide `employer_profile` CSV with `employer_id` and parsed address fields:
+
+```powershell
+python build_employer_profile_csv.py --allow-partial --overwrite
+```
+
+Build split part files directly from a completed parsed-address CSV:
+
+```powershell
+python build_employer_profile_with_employer_id_parts.py --overwrite
+```
+
+Default split outputs:
+
+```text
+employer_profile_with_employer_id_part1.csv
+employer_profile_with_employer_id_part2.csv
+```
+
+### 4. Build Employer Gold v4 Tables
+
+Build the four-table version:
+
+```powershell
+python build_employer_gold_v4_tables.py --overwrite
+```
+
+Default outputs:
+
+```text
+employer_gold_v4_employer.csv
+employer_gold_v4_employer_account.csv
+employer_gold_v4_address.csv
+employer_gold_v4_employer_stakeholder.csv
+```
+
+Notes:
+
+- `employer_id`, `account_id`, `address_id`, and `stakeholder_id` are generated sequentially.
+- `EMP...` IDs are reused as foreign keys in stakeholder outputs.
+- Account/branch details remain blank unless a source account/branch dataset is added later.
+- Shareholder fields are populated from `Master_LOV_IDX_20260630_WithChild.xlsx` when `Company ID IDX` matches.
+
 ## Build OpenStreetMap Lookup Data
 
 Generate bbox targets from the Golden postcode master:
